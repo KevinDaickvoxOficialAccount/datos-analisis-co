@@ -33,13 +33,50 @@ def drop_and_dedupe(df: pd.DataFrame):
     dup_mask = df["DOCUMENTO"].duplicated(keep="first")
     df_dupes = df[dup_mask].copy()
     df = df[~dup_mask]
-    # omitir sin telefono
-    mask_no_tel = df["TELEFONO"].isna() | (df["TELEFONO"].astype(str).str.strip()=="")
-    df_sin_tel = df[mask_no_tel].copy()
-    df = df[~mask_no_tel]
+    # quitamos omitir telefonos
     stats = {
         "omitidos_sin_documento": int(mask_no_doc.sum()),
         "duplicados_documento": int(dup_mask.sum()),
-        "omitidos_sin_telefono": int(mask_no_tel.sum())
     }
-    return df, df_sin_doc, df_dupes, df_sin_tel, stats
+    return df, df_sin_doc, df_dupes, stats
+
+def split_and_validate_phones(df: pd.DataFrame):
+    """
+    - Normaliza TELEFONO a solo dígitos.
+    - Si tiene 10 dígitos, se queda en TELEFONO.
+    - Si tiene 7 dígitos, se mueve a TELEFONO_FIJO y TELEFONO queda vacío.
+    - Si no tiene 7 ni 10, el registro se marca como inválido y se excluye del DF válido.
+    Devuelve: df_valid, df_tel_invalid
+    """
+    if "TELEFONO" not in df.columns:
+        # si no existe, todo cae como inválido por teléfono
+        df_invalid = df.copy()
+        df_invalid["MOTIVO_OMISION"] = "TELEFONO_INVALIDO"
+        return df.iloc[0:0].copy(), df_invalid
+
+    # Asegurar columna TELEFONO_FIJO
+    if "TELEFONO_FIJO" not in df.columns:
+        df["TELEFONO_FIJO"] = np.nan
+
+    # Solo dígitos en TELEFONO
+    tel = df["TELEFONO"].astype(str).str.replace(r"\D", "", regex=True)
+
+    len10 = tel.str.len() == 10
+    len7  = tel.str.len() == 7
+
+    # Mover 7 dígitos a TELEFONO_FIJO y vaciar TELEFONO
+    df.loc[len7, "TELEFONO_FIJO"] = tel[len7].values
+    df.loc[len7, "TELEFONO"] = np.nan
+
+    # Mantener 10 dígitos en TELEFONO
+    df.loc[len10, "TELEFONO"] = tel[len10].values
+
+    # Invalidar el resto
+    invalid_mask = ~(len10 | len7)
+    df_invalid = df[invalid_mask].copy()
+    df_invalid["MOTIVO_OMISION"] = "TELEFONO_INVALIDO"
+
+    # DF válido (solo 10 en TELEFONO o 7 en TELEFONO_FIJO)
+    df_valid = df[~invalid_mask].copy()
+
+    return df_valid, df_invalid
